@@ -31,7 +31,7 @@ class Decoder(srd.Decoder):
     desc     = 'arp'
     license  = 'gplv2+'
     inputs   = ['ethernet']
-    outputs  = ['']
+    outputs  = []
     tags     = ['Networking', 'PC']
     annotations = (
         ('data', 'Decoded data'),

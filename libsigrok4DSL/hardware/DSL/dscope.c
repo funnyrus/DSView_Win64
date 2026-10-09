@@ -1900,11 +1900,19 @@ static int cleanup(void)
 static void remove_sources(struct DSL_context *devc)
 {
     int i;
+
     sr_info("%s: remove fds from polling", __func__);
-    /* Remove fds from polling. */
-    for (i = 0; devc->usbfd[i] != -1; i++)
+
+    for (i = 0; i < devc->usbfd_count; i++)
         sr_source_remove(devc->usbfd[i]);
-    g_free(devc->usbfd);
+
+    devc->usbfd_count = 0;
+    devc->usbfd_dummy = FALSE;
+
+    if (devc->usbfd) {
+        g_free(devc->usbfd);
+        devc->usbfd = NULL;
+    }
 }
 
 static int receive_data(int fd, int revents, const struct sr_dev_inst *sdi)
@@ -1923,6 +1931,11 @@ static int receive_data(int fd, int revents, const struct sr_dev_inst *sdi)
     drvc = di->priv;
     devc = sdi->priv;
     usb = sdi->conn;
+
+    /* The dummy source (Windows, no libusb pollfds) is called from a
+     * freewheeling loop; throttle it so the cpu is not kept busy. */
+    if (devc->usbfd_dummy)
+        xsleep(1);
 
     tv.tv_sec = tv.tv_usec = 0;
     libusb_handle_events_timeout_completed(drvc->sr_ctx->libusb_ctx, &tv, &completed);
@@ -2089,21 +2102,44 @@ static int dev_acquisition_start(struct sr_dev_inst *sdi, void *cb_data)
 
     /* setup callback function for data transfer */
     lupfd = libusb_get_pollfds(drvc->sr_ctx->libusb_ctx);
-    for (i = 0; lupfd[i]; i++);
 
-    if (!(devc->usbfd = g_try_malloc0(sizeof(struct libusb_pollfd) * (i + 1)))){
-        sr_err("%s,ERROR:failed to alloc memory.", __func__);
-    	return SR_ERR;
+    if (lupfd) {
+        for (i = 0; lupfd[i]; i++);
+
+        if (!(devc->usbfd = g_try_malloc0(sizeof(int) * (i + 1)))){
+            sr_err("%s,ERROR:failed to alloc memory.", __func__);
+            libusb_free_pollfds(lupfd);
+            return SR_ERR;
+        }
+
+        for (i = 0; lupfd[i]; i++) {
+            sr_source_add(lupfd[i]->fd, lupfd[i]->events,
+                      dsl_get_timeout(sdi), receive_data, sdi);
+            devc->usbfd[i] = lupfd[i]->fd;
+        }
+
+        devc->usbfd_count = i;
+        devc->usbfd_dummy = FALSE;
+        libusb_free_pollfds(lupfd);
     }
+    else {
+        /* Windows: libusb_get_pollfds() is not supported and returns NULL.
+         * Register a single dummy source (fd -1) instead: the session run
+         * loop then freewheels on receive_data(), which pumps the usb events
+         * via libusb_handle_events_timeout() and keeps the progress/overflow
+         * checks and the end-of-capture handling running. */
+        sr_info("%s: libusb pollfds unavailable, using a dummy polling source", __func__);
 
-    for (i = 0; lupfd[i]; i++) {
-        sr_source_add(lupfd[i]->fd, lupfd[i]->events,
-                  dsl_get_timeout(sdi), receive_data, sdi);
-        devc->usbfd[i] = lupfd[i]->fd;
+        if (!(devc->usbfd = g_try_malloc0(sizeof(int)))){
+            sr_err("%s,ERROR:failed to alloc memory.", __func__);
+            return SR_ERR;
+        }
+
+        sr_source_add(-1, 0, dsl_get_timeout(sdi), receive_data, sdi);
+        devc->usbfd[0] = -1;
+        devc->usbfd_count = 1;
+        devc->usbfd_dummy = TRUE;
     }
-
-    devc->usbfd[i] = -1;
-    g_free(lupfd);
 
     wr_cmd.header.dest = DSL_CTL_START;
     wr_cmd.header.size = 0;

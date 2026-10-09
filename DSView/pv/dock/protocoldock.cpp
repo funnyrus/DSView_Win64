@@ -42,6 +42,7 @@
 #include <QtConcurrent/QtConcurrent>
 #include <QSizePolicy>
 #include <assert.h>
+#include <string.h>
 #include <map>
 #include <string> 
 #include <algorithm>
@@ -973,10 +974,13 @@ bool ProtocolDock::protocol_sort_callback(const DecoderInfoItem *o1, const Decod
 
  QString ProtocolDock::parse_protocol_id(const char *id)
  {
+     // A decoder script may declare an empty (or missing) input/output id.
+     // That is not fatal: report "no protocol" instead of aborting the UI.
      if (id == NULL || *id == 0){
-         assert(false);
+         return QString();
      }
      char buf[25];
+     memset(buf, 0, sizeof(buf));
      strncpy(buf, id, sizeof(buf)-1);
      char *rd = buf;
      char *start = NULL;
@@ -1011,7 +1015,7 @@ bool ProtocolDock::protocol_sort_callback(const DecoderInfoItem *o1, const Decod
           if (dec->outputs)
           {
               QString output_id = parse_protocol_id((char*)dec->outputs->data);
-              if (output_id == id)
+              if (!output_id.isEmpty() && output_id == id)
               {
                   QString proid(dec->id);
                   if (!proid.startsWith("0:") || output_id == proid){

@@ -1223,6 +1223,8 @@ struct DSL_context {
 	unsigned int num_transfers;
 	struct libusb_transfer **transfers;
 	int *usbfd;
+	int usbfd_count;      /* number of valid entries in usbfd */
+	gboolean usbfd_dummy; /* usbfd[0] is a dummy source (libusb pollfds unavailable) */
 
     int pipe_fds[2];
     GIOChannel *channel;

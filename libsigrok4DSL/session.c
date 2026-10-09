@@ -209,12 +209,29 @@ SR_PRIV int sr_session_run(void)
 	/* Do we have real sources? */
 	if (session->num_sources == 1 && session->pollfds[0].fd == -1) {
 		/* Dummy source, freewheel over it. */
+        gint64 abort_time = 0;
+
         while (session->num_sources) {
             if (session->abort_session) {
-                session->sources[0].cb(-1, -1, session->sources[0].cb_data);
+                session->abort_session = FALSE;
+                sr_info("Collection task aborted.");
+                /* Let the driver end the acquisition, then keep the events
+                 * flowing until it removes its source - the dummy source
+                 * variant of what sr_session_iteration() does below. The
+                 * driver ends the data (SR_DF_END) only once the remaining
+                 * usb transfers have been pumped. */
+                current_device_acquisition_stop();
+                abort_time = g_get_monotonic_time();
+            }
+
+            sr_receive_data_callback_t cb = session->sources[0].cb;
+            const struct sr_dev_inst *cb_data = session->sources[0].cb_data;
+            cb(-1, 0, cb_data);
+
+            if (abort_time != 0 &&
+                g_get_monotonic_time() - abort_time > 5 * G_TIME_SPAN_SECOND) {
+                sr_err("%s: the acquisition did not finish after the abort.", __func__);
                 break;
-            } else {
-                session->sources[0].cb(-1, 0, session->sources[0].cb_data);
             }
         }
 	} else {
